@@ -97,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
             _print_outfits(outfits["merged"], outfits["selected"])
             return 0
         selected = outfits["selected"]
-        if config["avatar_mode"] != "random" and len(selected) < 2:
+        if config["avatar_mode"] == "cycle" and len(selected) < 2:
             print("You need at least two saved Avatar outfits to cycle.")
             print("On roblox.com, open Avatar, dress the character, and save an outfit. Do that twice.")
             print("Then run: python main.py outfits")
@@ -197,8 +197,17 @@ def run_loop(client: RobloxClient, selected: list[dict[str, Any]], config: dict[
     _save_state(state)
     print(f"Bio changes every {gap:.0f}s, slower than the outfit cycle, so description updates stay under the limit.")
     random_mode = config["avatar_mode"] == "random"
+    hold_mode = config["avatar_mode"] == "off"
     wardrobe: dict[str, Any] | None = None
-    if random_mode:
+    if hold_mode:
+        print("Outfit switching is off. The current avatar stays. Bio and badge updates continue.")
+        _log("start mode=off outfits=paused")
+        _notify(
+            "Outfits paused",
+            ["The current avatar stays on.", "Bio and badge updates continue."],
+            color=0x5865F2,
+        )
+    elif random_mode:
         print(f"Random avatar test. A new look every {interval:.0f}s. Ctrl+C stops it.")
         print('Set "avatar_mode" to "cycle" in config.json to go back to the saved outfits.')
         _log(f"start mode=random interval={interval:.0f}s")
@@ -223,6 +232,16 @@ def run_loop(client: RobloxClient, selected: list[dict[str, Any]], config: dict[
 
     failures = 0
     while True:
+        if hold_mode:
+            bio_decision = _update_bio(client, state, config, interval)
+            if bio_decision == "stop":
+                return 1
+            if config["remove_badges"]:
+                badge_decision = _update_badges(client, state)
+                if badge_decision == "stop":
+                    return 1
+            _sleep(5)
+            continue
         _wait_out_cooldown(state)
         interval = active_interval(
             config["interval_seconds"],
@@ -447,11 +466,16 @@ def _forget_assets(wardrobe: dict[str, Any], asset_ids: list[int]) -> None:
 def _look_label(look: dict[str, Any]) -> str:
     model = look.get("body", {}).get("avatarDefinition", {}).get("updateAvatarModel", {})
     kind = "R6" if model.get("playerAvatarType") == 1 else "R15"
+    parts = [f"{kind}; {look.get('asset_count', 0)} items"]
     scales = look.get("scales") or {}
     scale_text = ", ".join(f"{name} {value:g}" for name, value in scales.items())
+    if scale_text:
+        parts.append(scale_text)
     colors = look.get("colors") or {}
     color_text = ", ".join(f"{name} {value}" for name, value in colors.items())
-    return f"{kind}; {look.get('asset_count', 0)} items; {scale_text}; {color_text}"
+    if color_text:
+        parts.append(color_text)
+    return "; ".join(parts)
 
 
 def _update_bio(

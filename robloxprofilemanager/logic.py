@@ -349,8 +349,8 @@ def read_config(path: Path) -> dict[str, Any]:
         raise ConfigError("outfit_ids must be a list of positive outfit id numbers, or [].")
 
     mode = str(raw.get("avatar_mode", "cycle")).strip().lower()
-    if mode not in {"cycle", "random"}:
-        raise ConfigError('avatar_mode must be "cycle" or "random".')
+    if mode not in {"cycle", "random", "off"}:
+        raise ConfigError('avatar_mode must be "cycle", "random", or "off".')
 
     return {
         "interval_seconds": interval,
@@ -421,7 +421,12 @@ def wear_assets(assets: Any) -> list[dict[str, Any]]:
 BODY_PART_TYPES = (27, 28, 29, 30, 31)
 HEAD_TYPES = (79, 17)
 STACK_TYPES = (8, 41, 42, 43, 44, 45, 46, 47, 64, 65, 66, 67, 68, 69, 72, 76, 77, 88, 89, 90)
-OWNED_SCAN_TYPES = HEAD_TYPES + BODY_PART_TYPES + (18, 11, 12) + STACK_TYPES
+# Each of these is worn on some looks and left off on others.
+# 27-31 are the classic torso, arms, and legs. Heads stay off.
+R6_OPTIONAL = (2, 11, 12, 18, 41) + BODY_PART_TYPES
+# Hats, face gear, and makeup. At most two of these per look, one of each type.
+R6_ACCESSORIES = (8, 42, 43, 44, 45, 46, 47, 76, 77, 88, 89, 90)
+OWNED_SCAN_TYPES = HEAD_TYPES + BODY_PART_TYPES + (18, 2, 11, 12) + STACK_TYPES
 # Far-apart entries from the public body-color palette. Nearby skin tones get rejected.
 _HARSH_COLORS = (
     "#111111",
@@ -569,34 +574,56 @@ def freaky_avatar(
     rng: random.Random,
     blocked: set[int] | None = None,
 ) -> dict[str, Any]:
-    """One legal-but-wrong avatar: extreme sliders, clashing colors, every slot filled.
+    """Blocky R6 with clashing colors and a few classic items.
 
-    Roblox rejects scales outside avatar rules, so each slider is only min or max.
-    Clothes and accessories from the saved outfits are left off. Body parts from
-    those outfits are used only when the account has no other part of that type.
+    Hair, face, shirts, pants, and each body part are left off about half the time.
+    At most two accessories are added. Classic heads and position edits stay off.
     """
-    scales = _extreme_scales(rules.get("scales") or {}, rng)
+    assets = _pick_r6_assets(grouped, rng, blocked or set())
     colors = _clashing_colors(rules.get("colors") or [], rng)
-    limits = rules.get("limits") if isinstance(rules.get("limits"), dict) else {}
-    refine = rules.get("refine") if isinstance(rules.get("refine"), dict) and rules.get("refine") else _DEFAULT_REFINE
-    r6 = bool(grouped.get(17)) and rng.random() < 0.5
-    full = _pick_assets(
-        grouped,
-        limits,
-        rng,
-        stacked=True,
-        blocked=blocked or set(),
-        refine=refine,
-        r6=r6,
-    )
-    avatar_type = 1 if r6 else 3
+    body = _avatar_body(assets, {}, colors, 1)
+    fallback = _avatar_body(list(assets), {}, colors, 1)
+    body["avatarDefinition"]["updateAvatarModel"]["assets"] = list(assets)
+    fallback["avatarDefinition"]["updateAvatarModel"]["assets"] = list(assets)
     return {
-        "body": _avatar_body(full, scales, colors, avatar_type),
-        "fallback": _avatar_body(full, scales, colors, avatar_type),
-        "scales": scales,
+        "body": body,
+        "fallback": fallback,
+        "scales": {},
         "colors": colors,
-        "asset_count": len(full),
+        "asset_count": len(assets),
     }
+
+
+def _pick_r6_assets(
+    grouped: dict[int, list[int]],
+    rng: random.Random,
+    blocked: set[int],
+) -> list[dict[str, Any]]:
+    """A coin flip for hair, face, clothes, and body parts, then at most two accessories."""
+    chosen: list[dict[str, Any]] = []
+    used: set[int] = set()
+
+    def take(type_id: int) -> bool:
+        pool = [asset_id for asset_id in grouped.get(type_id, []) if asset_id not in used and asset_id not in blocked]
+        if not pool:
+            return False
+        asset_id = rng.choice(pool)
+        used.add(asset_id)
+        chosen.append({"id": asset_id})
+        return True
+
+    for type_id in R6_OPTIONAL:
+        if rng.random() < 0.5:
+            take(type_id)
+    extra = list(R6_ACCESSORIES)
+    rng.shuffle(extra)
+    remaining = rng.randint(0, 2)
+    for type_id in extra:
+        if remaining <= 0:
+            break
+        if take(type_id):
+            remaining -= 1
+    return chosen
 
 
 def _extreme_scales(scale_rules: dict[str, Any], rng: random.Random) -> dict[str, float]:

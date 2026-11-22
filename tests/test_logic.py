@@ -261,6 +261,7 @@ class FreakyAvatarTests(unittest.TestCase):
         )
         grouped = {
             17: [1],
+            2: [90],
             27: [10, 11],
             28: [20],
             29: [30],
@@ -269,41 +270,50 @@ class FreakyAvatarTests(unittest.TestCase):
             18: [60],
             8: [70, 71, 72, 73],
             41: [80, 81],
+            88: [100, 101],
         }
         first = freaky_avatar(grouped, rules, random.Random(1))
         second = freaky_avatar(grouped, rules, random.Random(2))
         self.assertNotEqual(first["body"], second["body"])
         for look in (first, second):
             model = look["body"]["avatarDefinition"]["updateAvatarModel"]
-            if model["playerAvatarType"] == 3:
-                scales = model["scales"]
-                self.assertIn(scales["height"], (0.9, 1.05))
-                self.assertIn(scales["width"], (0.7, 1.0))
-                self.assertIn(scales["proportion"], (0.0, 1.0))
-                self.assertIn(scales["bodyType"], (0.0, 1.0))
-                self.assertNotEqual(scales["proportion"], scales["bodyType"])
-            else:
-                self.assertEqual(model["playerAvatarType"], 1)
-                self.assertNotIn("scales", model)
-                self.assertNotIn(79, [item["id"] for item in model["assets"]])
+            self.assertEqual(model["playerAvatarType"], 1)
+            self.assertNotIn("scales", model)
             colors = list(look["colors"].values())
             self.assertEqual(len(colors), 6)
             self.assertEqual(len(set(colors)), 6)
-            ids = [item["id"] for item in look["body"]["avatarDefinition"]["updateAvatarModel"]["assets"]]
+            ids = [item["id"] for item in model["assets"]]
             self.assertEqual(len(ids), len(set(ids)))
-            self.assertLessEqual(sum(1 for asset_id in ids if asset_id in {70, 71, 72, 73}), 3)
-            self.assertLessEqual(sum(1 for asset_id in ids if asset_id in {80, 81}), 1)
-            self.assertTrue(any(asset_id in {10, 11} for asset_id in ids))
-            hats = [item for item in look["body"]["avatarDefinition"]["updateAvatarModel"]["assets"] if item["id"] in {70, 71, 72, 73}]
-            self.assertTrue(hats)
-            for hat in hats:
-                self.assertIn(hat["meta"]["position"]["X"], (-0.25, 0.25))
-                self.assertIn(hat["meta"]["rotation"]["Y"], (-30.0, 30.0))
-                self.assertIn(hat["meta"]["scale"]["Z"], (0.8, 1.2))
+            self.assertLessEqual(sum(1 for asset_id in ids if asset_id in {70, 71, 72, 73, 100, 101}), 2)
+            self.assertNotIn(1, ids)
+            self.assertTrue(all("meta" not in item for item in model["assets"]))
             self.assertEqual(
                 look["fallback"]["avatarDefinition"]["updateAvatarModel"]["assets"],
-                look["body"]["avatarDefinition"]["updateAvatarModel"]["assets"],
+                model["assets"],
             )
+        seen_face = seen_hair = seen_shirt = seen_torso = False
+        missed_face = missed_hair = missed_shirt = missed_torso = False
+        for seed in range(40):
+            ids = [
+                item["id"]
+                for item in freaky_avatar(grouped, rules, random.Random(seed))["body"]["avatarDefinition"]["updateAvatarModel"]["assets"]
+            ]
+            face = 60 in ids
+            hair = any(asset_id in {80, 81} for asset_id in ids)
+            shirt = 90 in ids
+            torso = any(asset_id in {10, 11} for asset_id in ids)
+            seen_face = seen_face or face
+            missed_face = missed_face or not face
+            seen_hair = seen_hair or hair
+            missed_hair = missed_hair or not hair
+            seen_shirt = seen_shirt or shirt
+            missed_shirt = missed_shirt or not shirt
+            seen_torso = seen_torso or torso
+            missed_torso = missed_torso or not torso
+        self.assertTrue(seen_face and missed_face)
+        self.assertTrue(seen_hair and missed_hair)
+        self.assertTrue(seen_shirt and missed_shirt)
+        self.assertTrue(seen_torso and missed_torso)
 
     def test_saved_outfit_clothes_stay_off(self) -> None:
         import random
@@ -332,13 +342,17 @@ class FreakyAvatarTests(unittest.TestCase):
             12: [910, 911],
         }
         blocked = {70, 900, 910}
-        for seed in range(8):
+        wore_hat = wore_shirt = wore_pants = False
+        for seed in range(40):
             look = freaky_avatar(grouped, rules, random.Random(seed), blocked)
             ids = [item["id"] for item in look["body"]["avatarDefinition"]["updateAvatarModel"]["assets"]]
             self.assertNotIn(70, ids)
             self.assertNotIn(900, ids)
             self.assertNotIn(910, ids)
-            self.assertIn(10, ids)
+            wore_hat = wore_hat or 71 in ids
+            wore_shirt = wore_shirt or 901 in ids
+            wore_pants = wore_pants or 911 in ids
+        self.assertTrue(wore_hat and wore_shirt and wore_pants)
 
     def test_some_looks_are_r6(self) -> None:
         import random
@@ -351,11 +365,17 @@ class FreakyAvatarTests(unittest.TestCase):
             }
         )
         grouped = {17: [1], 79: [2], 27: [10], 28: [20], 29: [30], 30: [40], 31: [50], 8: [70], 64: [500]}
-        types = {
-            freaky_avatar(grouped, rules, random.Random(seed))["body"]["avatarDefinition"]["updateAvatarModel"]["playerAvatarType"]
-            for seed in range(40)
-        }
-        self.assertEqual(types, {1, 3})
+        wore_hat = False
+        for seed in range(40):
+            model = freaky_avatar(grouped, rules, random.Random(seed))["body"]["avatarDefinition"]["updateAvatarModel"]
+            self.assertEqual(model["playerAvatarType"], 1)
+            ids = [item["id"] for item in model["assets"]]
+            self.assertLessEqual(len(ids), 6)
+            self.assertNotIn(1, ids)
+            self.assertNotIn(2, ids)
+            self.assertNotIn(500, ids)
+            wore_hat = wore_hat or 70 in ids
+        self.assertTrue(wore_hat)
 
 
 if __name__ == "__main__":
